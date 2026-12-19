@@ -66,6 +66,9 @@ legal structure, validated data contracts, measurement tooling, tests, Docker im
   citations but not that they support the claim, and a larger model did not improve the result
   under the same contract. See [Generation, grounding and abstention
   (S7-S8)](#generation-grounding-and-abstention-s7-s8)
+- **Observability:** started with the FAST path in memory, as a local trace with one span per stage
+  (see [Tracing the FAST path](#tracing-the-fast-path)). Metrics, logs and the trace of a whole
+  request come with the API
 - **API and deployment:** later
 
 ## What is implemented
@@ -123,6 +126,9 @@ The corpus covers three acts, 331 articles in total, downloaded on 2026-09-05:
   deterministic coverage sensitivity envelope. Their protocols are private documents pinned by
   hash in `config/retrieval/s5-s6-preregistration-*.json`. See [Retrieval architecture selection
   (S5-S6)](#retrieval-architecture-selection-s5-s6).
+- **Traced FAST path** (`ingest/fast.py`, `ingest/tracing.py`, `scripts/trace_fast.py`): an entry
+  point to FAST in memory for any question, with a local OpenTelemetry trace that never holds the
+  question. See [Tracing the FAST path](#tracing-the-fast-path).
 - **Data contracts** (Pydantic): the manifest, the processed layer (`data/processed/{act}.json`),
   the chunk layer (`data/chunks/{act}.json`) and the benchmark files are validated when they are
   written and when they are read. Loading aborts instead of returning partly checked data.
@@ -130,7 +136,7 @@ The corpus covers three acts, 331 articles in total, downloaded on 2026-09-05:
   parser version wrote it, or if its source snapshot no longer matches the manifest.
 - **Measurement tooling** (`scripts/`): node-level and article-level text and token profiles of the
   corpus.
-- **Tests and static checks:** 1894 tests (unit, integration, and regression tests for real defects
+- **Tests and static checks:** 1973 tests (unit, integration, and regression tests for real defects
   found during development), Ruff and mypy.
 - **Docker:** a multi-stage build with a non-root runtime image and a separate image for the tests.
 - **CI:** GitHub Actions runs the checks and validates the runtime image on every push and pull
@@ -194,7 +200,7 @@ against a service container of the same pinned image. The one test marked
 does not exist; every other test of the internal TEST set makes a synthetic one. One contract
 test needs the history back to E's DEV result and is skipped in a shallow clone such as CI's,
 and the host identity test runs on macOS only. In CI (no corpus, no model, PostgreSQL up)
-pytest reports `1505 passed, 343 skipped`.
+pytest reports `1630 passed, 343 skipped`.
 
 ## Docker
 
@@ -262,7 +268,7 @@ as annotations on the check run, which the public API serves to anyone.
 | `data/reference/` | no | later versions of an act, downloaded only to derive the PSD2 exclusions |
 | `data/external/` | no | the external benchmark of T4 (third-party data, CC BY-NC-SA 4.0) and everything derived from it |
 
-Without the corpus you can run the test suite (in CI, 1505 tests pass and 343 are skipped with
+Without the corpus you can run the test suite (in CI, 1630 tests pass and 343 are skipped with
 `FUNDAMENTO_EMBEDDING_MODEL=unsupported` and PostgreSQL up), the linters and
 type checks, and both Docker images. The vector index is derived data too: it lives in a Docker
 volume and is rebuilt from `data/chunks/` and `data/embeddings/`.
@@ -924,6 +930,51 @@ compare the pinned hashes refuse to start a new run from this tree.
 (a verifier of meaning, or a different citation contract), a larger or different generator under a
 new pre-registration, an independent evaluation set, expert-made labels, or any plan to put
 answers in front of users.
+
+### Tracing the FAST path
+
+```bash
+PYTHONPATH=. .venv/bin/python scripts/trace_fast.py ask \
+    "Which incidents must a financial entity report to its supervisor?" > spans.jsonl
+PYTHONPATH=. .venv/bin/python scripts/trace_fast.py check
+```
+
+It needs `requirements-dev.lock.txt` (which now includes the OpenTelemetry SDK), the `embed` extra
+and the derived data. `ask` prints the ten best chunks to stderr and the trace to stdout, one JSON
+object per span:
+
+```
+fast.retrieve    the whole retrieval: model, revision, layer, the first ten chunk ids and scores
+|-- encode       tokenize the question, check the 512-token limit, run E5; the length in tokens
+`-- search       one dot product per chunk and the ranking; the number of chunks searched
+```
+
+A child ends before its parent, so it is written first; `parent_id` and `trace_id` rebuild the tree.
+
+- **Same retrieval.** `ingest/fast.py` computes nothing of its own: it calls the input contract, the
+  encoder and the ranking rule that S5-S6 measured. `check` runs the 90 DEV queries without and with
+  tracing and requires the same 1,354 chunks in the same order with bit-identical scores, and the
+  top 10 of the stored E5 run. It reads no label and writes no file. Two controls show that its
+  comparisons can fail.
+- **Errors.** A stage that fails ends with the status `ERROR` and an `error.type`, and so does
+  `fast.retrieve`. A question over E5's limit fails in `encode`, and `search` never starts. `UNSET` is
+  OpenTelemetry's status for a span that saw no error.
+- **No question in the trace.** A span holds the caller's id for the question and its length, never
+  its text. For the same reason an error is recorded by its type, without the message and stack trace
+  OpenTelemetry copies by default, because a message can quote the question. The caller still
+  receives the whole exception. The chunk ids do hint at the topic.
+- **Local.** The spans go to a stream of the process. No network exporter is installed, and no
+  account or service is needed. `ingest/fast.py` uses only OpenTelemetry's API, so its spans are
+  no-ops unless the program configures a provider.
+
+What it does not cover: this is FAST in memory, not a request. There is no API, PostgreSQL or
+generation in the trace, loading the model is outside it, and the QUALITY path is not instrumented.
+The durations of one run are not a benchmark (S5.3's harness measures latency), and the cost of
+tracing itself has not been measured. Left for the service: the root span and the request id of the
+API, the pgvector search, generation and citation checks, propagation between processes, the names
+of the `gen_ai.*` conventions (still in development, so the attributes here are the project's own),
+where traces are stored and for how long, whether the text of a question is ever kept, sampling, and
+metrics. Concurrency, memory and capacity are a separate study.
 
 ## Known limitations
 

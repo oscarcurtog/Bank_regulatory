@@ -49,6 +49,11 @@ dev = [
     # evaluation tool, not part of the runtime image. 25.0.1, not the newer 26.0.0, which
     # was nine days old when it was pinned.
     "pyarrow>=25.0.1,<26",
+    # Local tracing of the FAST path (ingest/tracing.py). Here and not in the runtime
+    # dependencies because nothing in the runtime image runs a query: the FAST path needs the
+    # "embed" extra, which no image installs. No network exporter is declared. 1.45.3, not the
+    # newer 1.46.2, which was two days old when it was pinned.
+    "opentelemetry-sdk>=1.45.3,<1.46",
 ]
 # The model side of the dense baseline (ingest/encoder.py): the transformer that turns
 # token ids into vectors. Locked apart in requirements-embed.lock.txt and installed only

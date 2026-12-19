@@ -93,6 +93,9 @@ RUN pip install --no-cache-dir "pytest>=8" "ruff>=0.16" "mypy>=2"
 # pyarrow reads the external benchmark's parquet files (T4, D-053) and one test reads a
 # parquet file it writes: the version of requirements-dev.lock.txt, so that it never skips.
 RUN pip install --no-cache-dir "pyarrow==25.0.1"
+# The tests of the traced FAST path (ingest/tracing.py) build spans with the OpenTelemetry SDK:
+# also the version of requirements-dev.lock.txt, and also never a skip.
+RUN pip install --no-cache-dir "opentelemetry-sdk==1.45.3"
 COPY pyproject.toml ./
 COPY tests/ ./tests/
 # Several tests load the versioned contracts (config/embeddings/*.json, config/retrieval/*.json)
