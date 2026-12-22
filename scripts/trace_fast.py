@@ -1,10 +1,19 @@
 """Run the FAST path in memory and look at its trace. Everything stays on this machine.
 
     PYTHONPATH=. .venv/bin/python scripts/trace_fast.py ask "Which incidents must be reported?"
+    PYTHONPATH=. .venv/bin/python scripts/trace_fast.py ask --stdin < question.txt
     PYTHONPATH=. .venv/bin/python scripts/trace_fast.py check
 
 ask     one question. The spans go to stdout, one JSON object per line, and the results to
         stderr, so that `ask "..." > spans.jsonl` keeps only the trace. The question is not in it.
+        A question that is empty or only whitespace is refused with exit code 2, before the model
+        loads.
+        --stdin reads the question from the standard input instead of the command line, so it is
+        not among the process's arguments. Whether the shell's history keeps it depends on how it
+        is fed: `echo "..." | ask --stdin` still writes it into the history, while a file or
+        typing it after the program starts does not. The whole input is the question, several
+        lines included, unchanged. At a terminal a prompt goes to stderr and the input ends with
+        Ctrl-D; from a pipe or a file no terminal is needed and there is no prompt.
 check   the proof that tracing changes nothing, over the 90 DEV queries (their text only: no
         label is read). Writes no file. Exits with 1 if any check fails.
 
@@ -20,6 +29,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import TextIO
 
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -34,9 +44,21 @@ from ingest.tracing import local_tracer_provider
 E5 = Path("config/embeddings/multilingual-e5-large.json")
 TOP = 10
 STAGES = ["encode", "search", "fast.retrieve"]  # in the order they end
+USAGE_ERROR = 2  # the exit code argparse gives a wrong command line
+
+
+def read_question(stdin: TextIO) -> str:
+    """The whole input, unchanged: several lines stay several lines. A prompt only at a terminal,
+    and on stderr, so that stdout keeps nothing but spans."""
+    if stdin.isatty():
+        print("Question (end it with Ctrl-D on a new line):", file=sys.stderr, flush=True)
+    return stdin.read()
 
 
 def ask(question: str) -> int:
+    if not question.strip():  # only to tell an empty question: the text goes on unchanged
+        print("refused: the question is empty or only whitespace", file=sys.stderr)
+        return USAGE_ERROR
     provider = local_tracer_provider(sys.stdout)
     path = fast.load_fast_path(E5)
     try:
@@ -141,10 +163,21 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("ask", help="one question, with its trace").add_argument("question")
+    source = commands.add_parser(
+        "ask", help="one question, with its trace"
+    ).add_mutually_exclusive_group(required=True)
+    source.add_argument("question", nargs="?", help="the question, on the command line")
+    source.add_argument(
+        "--stdin",
+        action="store_true",
+        help="read the question from the standard input; it stays out of the process's "
+        'arguments, and out of the shell history unless it is fed with `echo "..." |`',
+    )
     commands.add_parser("check", help="tracing changes no result")
     args = parser.parse_args(argv)
-    return ask(args.question) if args.command == "ask" else check()
+    if args.command == "check":
+        return check()
+    return ask(read_question(sys.stdin) if args.stdin else args.question)
 
 
 if __name__ == "__main__":

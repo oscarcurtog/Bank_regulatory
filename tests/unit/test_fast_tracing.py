@@ -1,10 +1,13 @@
-"""The traced FAST path (ingest/fast.py, ingest/tracing.py) with a fake encoder, so it also runs
-in CI, which has no embedding model. scripts/trace_fast.py check is the same on the real one."""
+"""The traced FAST path (ingest/fast.py, ingest/tracing.py) and the `ask` command of
+scripts/trace_fast.py, with a fake encoder, so they also run in CI, which has no embedding model.
+scripts/trace_fast.py check is the same on the real one."""
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -192,3 +195,133 @@ def test_a_failing_exporter_does_not_break_the_retrieval():
     provider.add_span_processor(SimpleSpanProcessor(Broken()))
     traced = fast_path(tracer=provider.get_tracer("test"))
     assert traced.retrieve(QUESTION) == fast_path().retrieve(QUESTION)
+
+
+# scripts/trace_fast.py ask, with the fake FAST in place of the real one.
+
+SCRIPT = Path(__file__).parents[2] / "scripts" / "trace_fast.py"
+SPAN_NAMES = ["encode", "search", "fast.retrieve"]
+
+
+class RecordingTokenizer(WordTokenizer):
+    """The fake tokenizer, keeping every string it is given: what the model would receive."""
+
+    def __init__(self) -> None:
+        self.seen: list[str] = []
+
+    def encode(self, sequence: str):
+        self.seen.append(sequence)
+        return super().encode(sequence)
+
+
+class Stdin(io.StringIO):
+    def __init__(self, text: str, tty: bool = False) -> None:
+        super().__init__(text)
+        self.tty = tty
+
+    def isatty(self) -> bool:
+        return self.tty
+
+
+@pytest.fixture
+def cli(monkeypatch, capsys):
+    spec = importlib.util.spec_from_file_location("trace_fast", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    tokenizer, loads = RecordingTokenizer(), []
+
+    def load(config_path):
+        loads.append(config_path)
+        return replace(fast_path(), tokenizer=tokenizer)
+
+    monkeypatch.setattr(fast, "load_fast_path", load)
+
+    def run(argv, stdin=""):
+        """The exit code, stdout and stderr of one command."""
+        monkeypatch.setattr(sys, "stdin", stdin if isinstance(stdin, Stdin) else Stdin(stdin))
+        try:
+            code = script.main(argv)
+        except SystemExit as stop:  # argparse refuses a command line this way
+            code = stop.code
+        out, err = capsys.readouterr()
+        return code, out, err
+
+    return SimpleNamespace(run=run, seen=tokenizer.seen, loads=loads)
+
+
+def span_names(out: str) -> list[str]:
+    """The name of each line of stdout, every one of which must be a JSON span."""
+    return [json.loads(line)["name"] for line in out.splitlines()]
+
+
+def test_ask_with_the_question_as_an_argument_still_works(cli):
+    code, out, err = cli.run(["ask", QUESTION])
+    assert code == 0
+    assert span_names(out) == SPAN_NAMES
+    assert [line.split()[2] for line in err.splitlines()] == ["DORA:17", "DORA:19.1", "MiCA:8"]
+    assert cli.seen == [em.model_input(CONFIG, "query", QUESTION)]
+
+
+def test_stdin_and_the_argument_carry_the_same_text_to_the_same_result(cli):
+    by_argument = cli.run(["ask", MARKED])
+    by_stdin = cli.run(["ask", "--stdin"], MARKED)  # the same text exactly: no line end added
+    assert by_argument[0] == by_stdin[0] == 0
+    assert cli.seen == [em.model_input(CONFIG, "query", MARKED)] * 2
+    assert by_argument[2] == by_stdin[2]
+
+    def attributes(out):
+        return [json.loads(line)["attributes"] for line in out.splitlines()]
+
+    assert attributes(by_argument[1]) == attributes(by_stdin[1])
+
+
+def test_stdin_passes_several_lines_on_unchanged(cli):
+    text = "Which incidents\nmust a bank report?\n\n"
+    assert cli.run(["ask", "--stdin"], text)[0] == 0
+    assert cli.seen == [em.model_input(CONFIG, "query", text)]
+
+
+def test_from_a_pipe_no_terminal_is_needed_and_there_is_no_prompt(cli):
+    code, out, err = cli.run(["ask", "--stdin"], Stdin(QUESTION, tty=False))
+    assert code == 0
+    assert span_names(out) == SPAN_NAMES
+    assert "Ctrl-D" not in err
+
+
+def test_at_a_terminal_the_prompt_goes_to_stderr_and_stdout_keeps_only_spans(cli):
+    code, out, err = cli.run(["ask", "--stdin"], Stdin(QUESTION, tty=True))
+    assert code == 0
+    assert "Ctrl-D" in err.splitlines()[0]
+    assert span_names(out) == SPAN_NAMES
+
+
+@pytest.mark.parametrize(
+    ("argv", "stdin"),
+    [
+        (["ask", ""], ""),
+        (["ask", " \t\n "], ""),
+        (["ask", "--stdin"], ""),
+        (["ask", "--stdin"], "\n  \n"),
+    ],
+)
+def test_an_empty_question_is_refused_before_the_model_loads(cli, argv, stdin):
+    code, out, err = cli.run(argv, stdin)
+    assert (code, out) == (2, "")
+    assert "empty" in err
+    assert cli.loads == []
+
+
+@pytest.mark.parametrize("argv", [["ask"], ["ask", QUESTION, "--stdin"]])
+def test_the_question_comes_one_way_or_the_command_is_refused(cli, argv):
+    code, out, _ = cli.run(argv, QUESTION)
+    assert (code, out) == (2, "")
+    assert cli.loads == []
+
+
+@pytest.mark.parametrize("argv", [["ask", MARKED], ["ask", "--stdin"]])
+def test_the_question_reaches_neither_stdout_nor_stderr(cli, argv):
+    code, out, err = cli.run(argv, MARKED)
+    assert code == 0
+    assert not holds(out, MARKED)
+    assert not holds(err, MARKED)

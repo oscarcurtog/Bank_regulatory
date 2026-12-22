@@ -136,7 +136,7 @@ The corpus covers three acts, 331 articles in total, downloaded on 2026-09-05:
   parser version wrote it, or if its source snapshot no longer matches the manifest.
 - **Measurement tooling** (`scripts/`): node-level and article-level text and token profiles of the
   corpus.
-- **Tests and static checks:** 1975 tests (unit, integration, and regression tests for real defects
+- **Tests and static checks:** 1988 tests (unit, integration, and regression tests for real defects
   found during development), Ruff and mypy.
 - **Docker:** a multi-stage build with a non-root runtime image and a separate image for the tests.
 - **CI:** GitHub Actions runs the checks and validates the runtime image on every push and pull
@@ -200,7 +200,7 @@ against a service container of the same pinned image. The one test marked
 does not exist; every other test of the internal TEST set makes a synthetic one. One contract
 test needs the history back to E's DEV result and is skipped in a shallow clone such as CI's,
 and the host identity test runs on macOS only. In CI (no corpus, no model, PostgreSQL up)
-pytest reports `1632 passed, 343 skipped`.
+pytest reports `1645 passed, 343 skipped`.
 
 ## Docker
 
@@ -268,7 +268,7 @@ as annotations on the check run, which the public API serves to anyone.
 | `data/reference/` | no | later versions of an act, downloaded only to derive the PSD2 exclusions |
 | `data/external/` | no | the external benchmark of T4 (third-party data, CC BY-NC-SA 4.0) and everything derived from it |
 
-Without the corpus you can run the test suite (in CI, 1632 tests pass and 343 are skipped with
+Without the corpus you can run the test suite (in CI, 1645 tests pass and 343 are skipped with
 `FUNDAMENTO_EMBEDDING_MODEL=unsupported` and PostgreSQL up), the linters and
 type checks, and both Docker images. The vector index is derived data too: it lives in a Docker
 volume and is rebuilt from `data/chunks/` and `data/embeddings/`.
@@ -936,6 +936,7 @@ answers in front of users.
 ```bash
 PYTHONPATH=. .venv/bin/python scripts/trace_fast.py ask \
     "Which incidents must a financial entity report to its supervisor?" > spans.jsonl
+PYTHONPATH=. .venv/bin/python scripts/trace_fast.py ask --stdin < question.txt > spans.jsonl
 PYTHONPATH=. .venv/bin/python scripts/trace_fast.py check
 ```
 
@@ -965,6 +966,15 @@ A child ends before its parent, so it is written first; `parent_id` and `trace_i
   an error is recorded by its type, without the message and stack trace OpenTelemetry copies by
   default, because a message can quote the question. The caller still receives the whole exception.
   The chunk ids do hint at the topic.
+- **Two ways in for the question.** `ask "..."` takes it from the command line, so it is among the
+  process's arguments while it runs, and the shell may keep it in its history. `ask --stdin` reads
+  the whole standard input instead, several lines included and unchanged, so the question is not
+  among the process's arguments. Whether the history keeps it depends on how it is fed:
+  `echo "..." | ask --stdin` still writes it there, while a file or typing it after the program
+  starts does not. At a terminal the prompt goes to stderr and Ctrl-D ends the question; from a pipe
+  no terminal is needed. Neither way hides the question on the screen, nor in what an unexpected
+  error prints. An empty question, or one of whitespace only, is refused with exit code 2 before the
+  model loads.
 - **Local.** The spans go to a stream of the process. No network exporter is installed, and no
   account or service is needed. `ingest/fast.py` uses only OpenTelemetry's API, so its spans are
   no-ops unless the program configures a provider.
