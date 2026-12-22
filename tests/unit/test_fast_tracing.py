@@ -119,24 +119,13 @@ def test_a_failure_of_the_search_is_seen_in_the_search(exporter, tracer):
     ]
 
 
-def test_the_question_is_in_no_span_even_when_the_error_quotes_it(exporter, tracer):
-    fast_path(tracer=tracer).retrieve(QUESTION)
-    broken = fast_path(FakeEncoder(error=RuntimeError(f"cannot encode: {QUESTION}")), tracer)
-    with pytest.raises(RuntimeError, match=QUESTION):  # the caller still gets the whole error
-        broken.retrieve(QUESTION)
-    exported = "".join(s.to_json() for s in exporter.get_finished_spans())
-    assert "RuntimeError" in exported
-    assert QUESTION not in exported
-    # what OpenTelemetry does by default, so that the line above is known to be able to fail
-    exporter.clear()
-    with pytest.raises(RuntimeError), tracer.start_as_current_span("default"):
-        raise RuntimeError(f"cannot encode: {QUESTION}")
-    assert QUESTION in exporter.get_finished_spans()[0].to_json()
-
-
-# Non-ASCII on purpose: the SDK exports with json.dumps, which writes "ï" as "\u00ef", so a plain
-# search for the text would miss it in the export.
-MARKED = "Must a naïve fintech in São Paulo report a €5,000 incident? MARKER-7Q"
+# Looking for the question in an export. The SDK exports with json.dumps, which writes "ï" as
+# "\u00ef", so a plain search would miss a non-ASCII text: `holds` looks for both forms. MARKED is
+# non-ASCII on purpose and carries a synthetic mark at each end, so that `leaks` also finds a
+# fragment that keeps its beginning or its end. These searches find the cases built here, not every
+# leak: a fragment from the middle, or the text changed (case, Unicode form, a summary), is missed.
+FIRST_MARK, LAST_MARK = "MARKER-A1", "MARKER-7Q"
+MARKED = f"{FIRST_MARK} Must a naïve fintech in São Paulo report a €5,000 incident? {LAST_MARK}"
 
 
 def exported(spans) -> str:
@@ -148,19 +137,46 @@ def holds(blob: str, text: str) -> bool:
     return text in blob or json.dumps(text)[1:-1] in blob
 
 
+def leaks(blob: str) -> bool:
+    """Whether an export holds MARKED whole, or either of its marks on its own."""
+    return any(holds(blob, text) for text in (MARKED, FIRST_MARK, LAST_MARK))
+
+
+def test_the_question_is_in_no_span_even_when_the_error_quotes_it(exporter, tracer):
+    fast_path(tracer=tracer).retrieve(QUESTION)
+    broken = fast_path(FakeEncoder(error=RuntimeError(f"cannot encode: {QUESTION}")), tracer)
+    with pytest.raises(RuntimeError, match=QUESTION):  # the caller still gets the whole error
+        broken.retrieve(QUESTION)
+    blob = exported(exporter.get_finished_spans())
+    assert "RuntimeError" in blob
+    assert not holds(blob, QUESTION)
+    # what OpenTelemetry does by default, so that the line above is known to be able to fail
+    exporter.clear()
+    with pytest.raises(RuntimeError), tracer.start_as_current_span("default"):
+        raise RuntimeError(f"cannot encode: {QUESTION}")
+    assert holds(exported(exporter.get_finished_spans()), QUESTION)
+
+
 def test_a_question_passed_as_its_own_id_stays_out_of_the_trace(exporter, tracer):
     ranked = fast_path(tracer=tracer).retrieve(MARKED, MARKED)
     spans = exporter.get_finished_spans()
     assert [s.name for s in spans] == ["encode", "search", "fast.retrieve"]
-    assert not holds(exported(spans), MARKED)
+    assert not leaks(exported(spans))
     assert ranked.query_id == MARKED  # only the trace drops the id: the result still carries it
-    # the control: once put into a span on purpose, the same search finds it
+    # the controls: what is put into a span on purpose, the same searches find
     exporter.clear()
     with tracer.start_as_current_span("control") as span:
         span.set_attribute("planted", MARKED)
     blob = exported(exporter.get_finished_spans())
     assert holds(blob, MARKED)
     assert MARKED not in blob  # found only escaped: the control goes through the escaped search
+    for fragment in (MARKED[:20], MARKED[-20:]):  # one keeps the first mark, the other the last
+        exporter.clear()
+        with tracer.start_as_current_span("control") as span:
+            span.set_attribute("planted", fragment)
+        blob = exported(exporter.get_finished_spans())
+        assert leaks(blob)
+        assert not holds(blob, MARKED)  # found by a mark only: the control goes through the marks
 
 
 def test_an_id_quoted_by_the_error_stays_out_of_the_trace(exporter, tracer):
@@ -173,7 +189,7 @@ def test_an_id_quoted_by_the_error_stays_out_of_the_trace(exporter, tracer):
         ("encode", "ERROR"),
         ("fast.retrieve", "ERROR"),
     ]
-    assert not holds(exported(spans), MARKED)
+    assert not leaks(exported(spans))
 
 
 def test_the_local_provider_writes_one_json_line_per_span(monkeypatch):
@@ -323,5 +339,5 @@ def test_the_question_comes_one_way_or_the_command_is_refused(cli, argv):
 def test_the_question_reaches_neither_stdout_nor_stderr(cli, argv):
     code, out, err = cli.run(argv, MARKED)
     assert code == 0
-    assert not holds(out, MARKED)
-    assert not holds(err, MARKED)
+    assert not leaks(out)
+    assert not leaks(err)
