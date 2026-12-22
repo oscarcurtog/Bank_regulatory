@@ -1,9 +1,11 @@
-"""The traced FAST path (ingest/fast.py, ingest/tracing.py) and the `ask` command of
-scripts/trace_fast.py, with a fake encoder, so they also run in CI, which has no embedding model.
-scripts/trace_fast.py check is the same on the real one."""
+"""The traced FAST path (ingest/fast.py, ingest/tracing.py), the `ask` command of
+scripts/trace_fast.py and the two parts of its `check` that need no model, with a fake encoder, so
+they also run in CI, which has no embedding model. scripts/trace_fast.py check runs on the real one
+and stays a manual check."""
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import io
 import json
@@ -213,7 +215,8 @@ def test_a_failing_exporter_does_not_break_the_retrieval():
     assert traced.retrieve(QUESTION) == fast_path().retrieve(QUESTION)
 
 
-# scripts/trace_fast.py ask, with the fake FAST in place of the real one.
+# scripts/trace_fast.py: `ask` with the fake FAST in place of the real one, and the two parts of
+# `check` that need no model. The rest of `check` needs E5 and the derived data, which CI has not.
 
 SCRIPT = Path(__file__).parents[2] / "scripts" / "trace_fast.py"
 SPAN_NAMES = ["encode", "search", "fast.retrieve"]
@@ -240,11 +243,16 @@ class Stdin(io.StringIO):
 
 
 @pytest.fixture
-def cli(monkeypatch, capsys):
+def script():
     spec = importlib.util.spec_from_file_location("trace_fast", SCRIPT)
     assert spec is not None and spec.loader is not None
-    script = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def cli(script, monkeypatch, capsys):
     tokenizer, loads = RecordingTokenizer(), []
 
     def load(config_path):
@@ -341,3 +349,67 @@ def test_the_question_reaches_neither_stdout_nor_stderr(cli, argv):
     assert code == 0
     assert not leaks(out)
     assert not leaks(err)
+
+
+def test_ask_refuses_a_question_over_the_limit_without_its_text(cli):
+    """The script's side of a refusal: exit code 1, the `refused` line, the two failed spans. The
+    fake tokenizer counts words, so this does not check how E5 counts tokens, nor the message of
+    any other error."""
+    code, out, err = cli.run(["ask", MARKED + " word" * CONFIG.max_input_tokens])
+    assert code == 1
+    assert err.startswith("refused: TruncationRefusedError: adhoc: ")
+    assert err.rstrip("\n").endswith(
+        f"over the limit of {CONFIG.max_input_tokens}, and a query is never truncated"
+    )
+    assert span_names(out) == ["encode", "fast.retrieve"]
+    assert not leaks(err)
+    assert not leaks(out)
+
+
+def one_trace(encoder=None, question=QUESTION, raises=None, inside=None) -> list:
+    """The spans of one retrieval in their own trace, in the order the exporter received them.
+    `raises`: the error the retrieval must end with; `inside`: the name of a span to run it in."""
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("test")
+    path = fast_path(encoder, tracer)
+    with contextlib.ExitStack() as stack:
+        if inside is not None:
+            stack.enter_context(tracer.start_as_current_span(inside))
+        if raises is not None:
+            stack.enter_context(pytest.raises(raises))
+        path.retrieve(question)
+    return list(exporter.get_finished_spans())
+
+
+def test_check_accepts_the_trace_it_expects_and_refuses_broken_ones(script):
+    """`well_formed` is the local contract of `check` for this trace: encode, then search, under
+    fast.retrieve, in one trace and without errors, listed in the order this code ends them and
+    the exporter receives them. That order is how these spans end here, not a rule of
+    OpenTelemetry. Four of its six checks (the names, a root with no parent, children of that
+    root, no error) are each the only one that refuses one of these traces. The other two (one
+    trace id, times in order) never are: a child with the right parent in another trace, or a
+    search that ends before its encode, cannot be made with the real code, so not tried."""
+    good, other = one_trace(), one_trace()
+    nested = one_trace(inside="fast.retrieve")  # encode, search, the real root, the outer one
+    assert script.well_formed(good)
+    broken = {
+        "listed out of order": [good[1], good[0], good[2]],
+        "no search (encode failed)": one_trace(
+            question="word " * CONFIG.max_input_tokens, raises=em.TruncationRefusedError
+        ),
+        "the root under another span": one_trace(inside="outer")[:3],
+        "encode from another trace": [other[0], good[1], good[2]],
+        "children of another root in the same trace": [nested[0], nested[1], nested[3]],
+        "a failed search": one_trace(FakeEncoder(vector=(1.0, 0.0, 0.0)), raises=ValueError),
+    }
+    for name, spans in broken.items():
+        assert not script.well_formed(spans), name
+
+
+def test_check_finds_a_planted_question_in_its_escaped_form(script, exporter, tracer):
+    with tracer.start_as_current_span("control") as span:
+        span.set_attribute("planted", MARKED)
+    assert script.holds_text(exporter.get_finished_spans(), MARKED)  # exported as \u00ef...
+    assert not script.holds_text(one_trace(question=MARKED), MARKED)
