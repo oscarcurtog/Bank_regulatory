@@ -12,8 +12,10 @@ own: the input contract, the encoder and the ranking rule are the ones the harne
 It is FAST in memory, not a whole request: no API, no PostgreSQL and no generation. Loading the
 model and the vectors happens once, before any question, and is not part of the trace.
 
-A span never holds the question. It holds the caller's id for it, its length in tokens, what was
-searched (model, revision, layer) and the first TRACED_RESULTS results with their scores.
+A span never holds the question, nor the caller's id for it: an id is free text, and a caller
+could pass the question as one. A span holds the question's length in tokens, what was searched
+(model, revision, layer) and the first TRACED_RESULTS results with their scores. The trace's own
+trace_id tells one request from another.
 
 Importing this module needs opentelemetry-api (requirements-dev.lock.txt); load_fast_path also
 needs the "embed" extra and the derived data (data/chunks/, data/embeddings/).
@@ -58,11 +60,11 @@ class FastPath:
 
     def retrieve(self, question: str, query_id: str = "adhoc") -> rt.Ranked:
         """Every chunk of the layer, best first; the caller takes as many as it needs.
-        `query_id` goes into the trace, so it must not be the question itself."""
+        `query_id` stays out of the trace, but it is still the result's query_id, and the
+        errors of the input contract quote it in their message: it must not be the question."""
         with stage(self.tracer, "fast.retrieve") as root:
             root.set_attributes(
                 {
-                    "fundamento.query.id": query_id,
                     "fundamento.retrieval.path": "fast",
                     "fundamento.retrieval.backend": "memory",
                     "fundamento.embedding.model": self.config.model_id,

@@ -80,7 +80,7 @@ def test_one_trace_with_a_span_per_stage(exporter, tracer):
     # "query:" + six words + the two special tokens
     assert encode.attributes["fundamento.query.tokens"] == 9
     assert search.attributes["fundamento.search.candidates"] == 3
-    assert root.attributes["fundamento.query.id"] == "q1"
+    assert "fundamento.query.id" not in root.attributes  # not even a well-formed id
     assert root.attributes["fundamento.retrieval.backend"] == "memory"
     assert root.attributes["fundamento.results.chunk_ids"] == ("DORA:17", "DORA:19.1", "MiCA:8")
 
@@ -129,6 +129,48 @@ def test_the_question_is_in_no_span_even_when_the_error_quotes_it(exporter, trac
     with pytest.raises(RuntimeError), tracer.start_as_current_span("default"):
         raise RuntimeError(f"cannot encode: {QUESTION}")
     assert QUESTION in exporter.get_finished_spans()[0].to_json()
+
+
+# Non-ASCII on purpose: the SDK exports with json.dumps, which writes "ï" as "\u00ef", so a plain
+# search for the text would miss it in the export.
+MARKED = "Must a naïve fintech in São Paulo report a €5,000 incident? MARKER-7Q"
+
+
+def exported(spans) -> str:
+    return "".join(s.to_json() for s in spans)
+
+
+def holds(blob: str, text: str) -> bool:
+    """Whether an export holds the text, as written or escaped as JSON escapes it."""
+    return text in blob or json.dumps(text)[1:-1] in blob
+
+
+def test_a_question_passed_as_its_own_id_stays_out_of_the_trace(exporter, tracer):
+    ranked = fast_path(tracer=tracer).retrieve(MARKED, MARKED)
+    spans = exporter.get_finished_spans()
+    assert [s.name for s in spans] == ["encode", "search", "fast.retrieve"]
+    assert not holds(exported(spans), MARKED)
+    assert ranked.query_id == MARKED  # only the trace drops the id: the result still carries it
+    # the control: once put into a span on purpose, the same search finds it
+    exporter.clear()
+    with tracer.start_as_current_span("control") as span:
+        span.set_attribute("planted", MARKED)
+    blob = exported(exporter.get_finished_spans())
+    assert holds(blob, MARKED)
+    assert MARKED not in blob  # found only escaped: the control goes through the escaped search
+
+
+def test_an_id_quoted_by_the_error_stays_out_of_the_trace(exporter, tracer):
+    too_long = MARKED + " word" * CONFIG.max_input_tokens
+    with pytest.raises(em.TruncationRefusedError) as refused:
+        fast_path(tracer=tracer).retrieve(too_long, MARKED)
+    assert str(refused.value).startswith(MARKED)  # the error the caller gets still quotes the id
+    spans = exporter.get_finished_spans()
+    assert [(s.name, s.status.status_code.name) for s in spans] == [
+        ("encode", "ERROR"),
+        ("fast.retrieve", "ERROR"),
+    ]
+    assert not holds(exported(spans), MARKED)
 
 
 def test_the_local_provider_writes_one_json_line_per_span(monkeypatch):
