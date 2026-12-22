@@ -960,7 +960,12 @@ A child ends before its parent, so it is written first; `parent_id` and `trace_i
 - **Errors.** A stage that fails ends with the status `ERROR` and an `error.type`, and so does
   `fast.retrieve`. A question over E5's limit fails in `encode`, and `search` never starts. `UNSET` is
   OpenTelemetry's status for a span that saw no error.
-- **No question in the trace.** A span holds the question's length, never its text, and not the
+- **When the length is missing.** `fundamento.query.tokens` is added to `encode` once
+  `prepare_inputs` has returned. So it is there if the encoder fails afterwards, and missing if the
+  question is refused during that preparation for being over the limit. That trace keeps the
+  `error.type`, not the number of tokens; the number is in the error's message, which `ask` prints
+  to stderr.
+- **No question in the trace.** A span can hold the question's length, never its text, and not the
   caller's id for it either: an id is free text, and a caller could pass the question as one. The id
   still travels in the result and in the messages of the input-contract errors. For the same reason
   an error is recorded by its type, without the message and stack trace OpenTelemetry copies by
