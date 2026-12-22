@@ -13,9 +13,11 @@ It is FAST in memory, not a whole request: no API, no PostgreSQL and no generati
 model and the vectors happens once, before any question, and is not part of the trace.
 
 A span never holds the question, nor the caller's id for it: an id is free text, and a caller
-could pass the question as one. A span holds the question's length in tokens, what was searched
-(model, revision, layer) and the first TRACED_RESULTS results with their scores. The trace's own
-trace_id tells one request from another.
+could pass the question as one. The spans hold what was searched (model, revision, layer), the
+first TRACED_RESULTS results with their scores, and the question's length in tokens. The length is
+added once prepare_inputs returns: it is there if the encoder fails afterwards, and missing if the
+question is refused for being over the limit. The trace's own trace_id tells one request from
+another.
 
 Importing this module needs opentelemetry-api (requirements-dev.lock.txt); load_fast_path also
 needs the "embed" extra and the derived data (data/chunks/, data/embeddings/).
