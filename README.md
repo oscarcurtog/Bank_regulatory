@@ -990,8 +990,9 @@ A child ends before its parent, so it is written first; `parent_id` and `trace_i
   spans. They do not show how E5 counts tokens, the message of any other error, or that tracing
   leaves the real retrieval unchanged: only `check` does. Rerun it after any change that can reach
   the real path: `ingest/fast.py`, `ingest/tracing.py`, `scripts/trace_fast.py`, the `ingest`
-  modules they import, `config/embeddings/`, the derived data or the locks. Its last run passed
-  every line, 90 of 90 queries, on the code of commit `68d204d` (2026-12-22).
+  modules they import, `config/embeddings/`, the derived data or the locks. Recorded runs,
+  each valid for its own commit: `68d204d` and `6bd0dc1`, both on 2026-12-22, with every line
+  passed and 90 of 90 queries.
 
 What it does not cover: this is FAST in memory, not a request. There is no API, PostgreSQL or
 generation in the trace, loading the model is outside it, and the QUALITY path is not instrumented.
