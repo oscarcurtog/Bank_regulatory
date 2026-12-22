@@ -136,7 +136,7 @@ The corpus covers three acts, 331 articles in total, downloaded on 2026-09-05:
   parser version wrote it, or if its source snapshot no longer matches the manifest.
 - **Measurement tooling** (`scripts/`): node-level and article-level text and token profiles of the
   corpus.
-- **Tests and static checks:** 1973 tests (unit, integration, and regression tests for real defects
+- **Tests and static checks:** 1975 tests (unit, integration, and regression tests for real defects
   found during development), Ruff and mypy.
 - **Docker:** a multi-stage build with a non-root runtime image and a separate image for the tests.
 - **CI:** GitHub Actions runs the checks and validates the runtime image on every push and pull
@@ -200,7 +200,7 @@ against a service container of the same pinned image. The one test marked
 does not exist; every other test of the internal TEST set makes a synthetic one. One contract
 test needs the history back to E's DEV result and is skipped in a shallow clone such as CI's,
 and the host identity test runs on macOS only. In CI (no corpus, no model, PostgreSQL up)
-pytest reports `1630 passed, 343 skipped`.
+pytest reports `1632 passed, 343 skipped`.
 
 ## Docker
 
@@ -268,7 +268,7 @@ as annotations on the check run, which the public API serves to anyone.
 | `data/reference/` | no | later versions of an act, downloaded only to derive the PSD2 exclusions |
 | `data/external/` | no | the external benchmark of T4 (third-party data, CC BY-NC-SA 4.0) and everything derived from it |
 
-Without the corpus you can run the test suite (in CI, 1630 tests pass and 343 are skipped with
+Without the corpus you can run the test suite (in CI, 1632 tests pass and 343 are skipped with
 `FUNDAMENTO_EMBEDDING_MODEL=unsupported` and PostgreSQL up), the linters and
 type checks, and both Docker images. The vector index is derived data too: it lives in a Docker
 volume and is rebuilt from `data/chunks/` and `data/embeddings/`.
@@ -959,10 +959,12 @@ A child ends before its parent, so it is written first; `parent_id` and `trace_i
 - **Errors.** A stage that fails ends with the status `ERROR` and an `error.type`, and so does
   `fast.retrieve`. A question over E5's limit fails in `encode`, and `search` never starts. `UNSET` is
   OpenTelemetry's status for a span that saw no error.
-- **No question in the trace.** A span holds the caller's id for the question and its length, never
-  its text. For the same reason an error is recorded by its type, without the message and stack trace
-  OpenTelemetry copies by default, because a message can quote the question. The caller still
-  receives the whole exception. The chunk ids do hint at the topic.
+- **No question in the trace.** A span holds the question's length, never its text, and not the
+  caller's id for it either: an id is free text, and a caller could pass the question as one. The id
+  still travels in the result and in the messages of the input-contract errors. For the same reason
+  an error is recorded by its type, without the message and stack trace OpenTelemetry copies by
+  default, because a message can quote the question. The caller still receives the whole exception.
+  The chunk ids do hint at the topic.
 - **Local.** The spans go to a stream of the process. No network exporter is installed, and no
   account or service is needed. `ingest/fast.py` uses only OpenTelemetry's API, so its spans are
   no-ops unless the program configures a provider.
