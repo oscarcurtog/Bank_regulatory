@@ -958,8 +958,10 @@ A child ends before its parent, so it is written first; `parent_id` and `trace_i
   top 10 of the stored E5 run. It reads no label and writes no file. Two controls show that its
   comparisons can fail.
 - **Errors.** A stage that fails ends with the status `ERROR` and an `error.type`, and so does
-  `fast.retrieve`. A question over E5's limit fails in `encode`, and `search` never starts. `UNSET` is
-  OpenTelemetry's status for a span that saw no error.
+  `fast.retrieve`. A question over E5's limit fails in `encode`, and `search` never starts. `UNSET`
+  means that no status was set explicitly, not that the stage succeeded: a stage interrupted with
+  Ctrl-C (`KeyboardInterrupt`) also ends as `UNSET` and without `error.type`, so the trace does not
+  tell it from a normal one. The interruption still reaches the caller.
 - **When the length is missing.** `fundamento.query.tokens` is added to `encode` once
   `prepare_inputs` has returned. So it is there if the encoder fails afterwards, and missing if the
   question is refused during that preparation for being over the limit. That trace keeps the
