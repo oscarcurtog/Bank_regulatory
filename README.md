@@ -993,8 +993,8 @@ A child ends before its parent, so it is written first; `parent_id` and `trace_i
   leaves the real retrieval unchanged: only `check` does. Rerun it after any change that can reach
   the real path: `ingest/fast.py`, `ingest/tracing.py`, `scripts/trace_fast.py`, the `ingest`
   modules they import, `config/embeddings/`, the derived data or the locks. Recorded runs,
-  each valid for its own commit: `68d204d` and `6bd0dc1` on 2026-12-22, and `57fcf61` on
-  2026-12-23, with every line passed and 90 of 90 queries.
+  each valid for its own commit: `68d204d` and `6bd0dc1` on 2026-12-22, `57fcf61` and
+  `5d98af7` on 2026-12-23, with every line passed and 90 of 90 queries.
 
 What it does not cover: this is FAST in memory, not a request. There is no API, PostgreSQL or
 generation in the trace, loading the model is outside it, and the QUALITY path is not instrumented.
