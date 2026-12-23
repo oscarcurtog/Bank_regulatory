@@ -29,8 +29,9 @@ SERVICE_NAME = "fundamento"
 @contextmanager
 def stage(tracer: Tracer, name: str) -> Iterator[Span]:
     """A span around a block, child of the span already open, if any. An exception marks the
-    span as failed with `error.type` and goes on to the caller. A span that ends well keeps the
-    status UNSET, which is how OpenTelemetry says that no error was seen."""
+    span as failed with `error.type` and goes on to the caller. UNSET means that no status was
+    set explicitly, not that the stage succeeded: KeyboardInterrupt is not an Exception, so an
+    interrupted stage also ends as UNSET, and the interruption goes on to the caller."""
     with tracer.start_as_current_span(
         name, record_exception=False, set_status_on_exception=False
     ) as span:
