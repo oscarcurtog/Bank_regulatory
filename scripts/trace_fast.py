@@ -9,10 +9,11 @@ ask     one question. The spans go to stdout, one JSON object per line, and the 
         A question that is empty or only whitespace is refused with exit code 2, before the model
         loads.
         --stdin reads the question from the standard input instead of the command line, so it is
-        not among the process's arguments. Whether the shell's history keeps it depends on how it
-        is fed: `echo "..." | ask --stdin` still writes it into the history, while a file or
-        typing it after the program starts does not. The whole input is the question, several
-        lines included, unchanged. At a terminal a prompt goes to stderr and the input ends with
+        not among the process's arguments. Any way of writing the question inside the command line
+        can still leave it in the shell's history, depending on how the shell is configured:
+        `echo "..." | ask --stdin` is one example. A file, or typing it after the program starts,
+        keeps it out of the command line. The whole input is the question, several lines included,
+        unchanged. At a terminal a prompt goes to stderr and the input ends with
         Ctrl-D; from a pipe or a file no terminal is needed and there is no prompt.
 check   the proof that tracing changes nothing, over the 90 DEV queries (their text only: no
         label is read). Writes no file. Exits with 1 if any check fails.
@@ -170,8 +171,9 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument(
         "--stdin",
         action="store_true",
-        help="read the question from the standard input; it stays out of the process's "
-        'arguments, and out of the shell history unless it is fed with `echo "..." |`',
+        help="read the question from the standard input, so it is not among the process's "
+        "arguments; writing it anywhere in the command line, for example with echo, can still "
+        "leave it in the shell history, depending on the shell's configuration",
     )
     commands.add_parser("check", help="tracing changes no result")
     args = parser.parse_args(argv)

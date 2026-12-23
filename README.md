@@ -976,12 +976,12 @@ A child ends before its parent, so it is written first; `parent_id` and `trace_i
 - **Two ways in for the question.** `ask "..."` takes it from the command line, so it is among the
   process's arguments while it runs, and the shell may keep it in its history. `ask --stdin` reads
   the whole standard input instead, several lines included and unchanged, so the question is not
-  among the process's arguments. Whether the history keeps it depends on how it is fed:
-  `echo "..." | ask --stdin` still writes it there, while a file or typing it after the program
-  starts does not. At a terminal the prompt goes to stderr and Ctrl-D ends the question; from a pipe
-  no terminal is needed. Neither way hides the question on the screen, nor in what an unexpected
-  error prints. An empty question, or one of whitespace only, is refused with exit code 2 before the
-  model loads.
+  among the process's arguments. Any way of writing the question inside the command line can still
+  leave it in the history, depending on how the shell is configured: `echo "..." | ask --stdin` is
+  one example. A file, or typing it after the program starts, keeps it out of the command line. At a
+  terminal the prompt goes to stderr and Ctrl-D ends the question; from a pipe no terminal is
+  needed. Neither way hides the question on the screen, nor in what an unexpected error prints. An
+  empty question, or one of whitespace only, is refused with exit code 2 before the model loads.
 - **Local.** The spans go to a stream of the process. No network exporter is installed, and no
   account or service is needed. `ingest/fast.py` uses only OpenTelemetry's API, so its spans are
   no-ops unless the program configures a provider.

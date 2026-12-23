@@ -55,6 +55,11 @@ data/benchmark/test/
 CLAUDE.md
 docs/
 
+# The example files of "Tracing the FAST path" in README.md, at the root only: a question can be
+# private, and its trace holds chunk ids that hint at the topic.
+/question.txt
+/spans.jsonl
+
 # macOS
 .DS_Store
 
